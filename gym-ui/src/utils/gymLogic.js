@@ -9,9 +9,53 @@ export const CHECKIN_DAYS = [1, 7, 21];
 export const CHECKIN_CATCHUP_DAYS = 2;
 
 export const DEFAULT_SHEET_URL =
-  'https://docs.google.com/spreadsheets/d/1HR2_h2BV82T8quXT3alGvu1SGSudLCcHMsEaPgQZkJ4/edit';
+  import.meta.env.VITE_SHEET_URL || 'https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit';
 
-export const DEFAULT_N8N_URL = 'http://localhost:5678';
+export const DEFAULT_N8N_URL = import.meta.env.VITE_N8N_URL || 'http://localhost:5678';
+
+export function sanitizeText(raw, maxLen = 120) {
+  return String(raw == null ? '' : raw)
+    .replace(/[<>]/g, '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+export function isSafeUrl(raw) {
+  const val = String(raw || '').trim();
+  if (!val) return false;
+  try {
+    const u = new URL(val);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function safeHref(raw, fallback = '#') {
+  return isSafeUrl(raw) ? String(raw).trim() : fallback;
+}
+
+export async function sha256Hex(text) {
+  const data = new TextEncoder().encode(String(text));
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export function createRateLimiter(maxCalls = 15, windowMs = 30000) {
+  const timestamps = [];
+  return () => {
+    const now = Date.now();
+    while (timestamps.length && now - timestamps[0] > windowMs) {
+      timestamps.shift();
+    }
+    if (timestamps.length >= maxCalls) return false;
+    timestamps.push(now);
+    return true;
+  };
+}
 
 export const N8N_WORKFLOWS = [
   { id: 'gymKit01NewMember', code: 'Gym 1', name: 'New Member', path: '/form/gym-new-member', type: 'Form Trigger', desc: 'Adds or updates members & calculates expiry' },
@@ -31,12 +75,12 @@ export const DEFAULT_PLANS = [
 ];
 
 export const DEFAULT_SETTINGS = {
-  send_mode: 'lite',
-  gym_name: 'Fitness Hub',
-  owner_email: 'vinayprakashvg@gmail.com',
-  payment_link: '',
-  upi_id: 'vinay@okaxis',
-  optout_form_url: 'http://localhost:5678/form/gym-stop',
+  send_mode: import.meta.env.VITE_SEND_MODE || 'lite',
+  gym_name: import.meta.env.VITE_GYM_NAME || 'Fitness Hub',
+  owner_email: import.meta.env.VITE_OWNER_EMAIL || 'owner@example.com',
+  payment_link: import.meta.env.VITE_PAYMENT_LINK || '',
+  upi_id: import.meta.env.VITE_UPI_ID || 'yourgym@upi',
+  optout_form_url: import.meta.env.VITE_OPTOUT_URL || 'http://localhost:5678/form/gym-stop',
   n8n_url: DEFAULT_N8N_URL,
   sheet_url: DEFAULT_SHEET_URL,
 };
@@ -273,9 +317,9 @@ export function createSeedData() {
   const today = todayIST();
   const members = [
     {
-      member_id: 'M-202611301337586k-2283',
-      name: 'Vinayprakash',
-      phone: '919353642283',
+      member_id: 'M-202611301337586k-1111',
+      name: 'Vikram Patel',
+      phone: '919000011111',
       plan: 'Monthly',
       fee: '1500',
       start_date: addDays(today, -28),
@@ -365,7 +409,7 @@ export function createSeedData() {
   ];
 
   const attendance = [
-    { date: today, time: '07:15', member_id: 'M-202611301337586k-2283', name: 'Vinayprakash', phone: '919353642283' },
+    { date: today, time: '07:15', member_id: 'M-202611301337586k-1111', name: 'Vikram Patel', phone: '919000011111' },
     { date: today, time: '08:05', member_id: 'M-20261129101200cd-8812', name: 'Ananya Verma', phone: '919811223344' },
     { date: addDays(today, -9), time: '18:40', member_id: 'M-20261110183000ef-5541', name: 'Arjun Mehta', phone: '919988776655' },
   ];
@@ -373,9 +417,9 @@ export function createSeedData() {
   const payments = [
     {
       date: addDays(today, -28),
-      member_id: 'M-202611301337586k-2283',
-      name: 'Vinayprakash',
-      phone: '919353642283',
+      member_id: 'M-202611301337586k-1111',
+      name: 'Vikram Patel',
+      phone: '919000011111',
       plan: 'Monthly',
       amount: '1500',
       old_expiry: '',
@@ -393,9 +437,9 @@ export function createSeedData() {
     },
   ];
 
-  const vinayMsg = renderMessage('renewal', {
+  const demoMsg = renderMessage('renewal', {
     gym_name: DEFAULT_SETTINGS.gym_name,
-    name: 'Vinayprakash',
+    name: 'Vikram Patel',
     expiry_date: addDays(today, 2),
     upi_id: DEFAULT_SETTINGS.upi_id,
     payment_link: DEFAULT_SETTINGS.payment_link,
@@ -405,12 +449,12 @@ export function createSeedData() {
   const sendList = [
     {
       date: today,
-      member_id: 'M-202611301337586k-2283',
-      name: 'Vinayprakash',
-      phone: '919353642283',
+      member_id: 'M-202611301337586k-1111',
+      name: 'Vikram Patel',
+      phone: '919000011111',
       type: 'renewal',
-      message: vinayMsg,
-      wa_link: buildWaLink('919353642283', vinayMsg),
+      message: demoMsg,
+      wa_link: buildWaLink('919000011111', demoMsg),
     },
   ];
 

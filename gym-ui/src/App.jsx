@@ -15,14 +15,20 @@ import {
 import {
   addDays,
   computeDailyJobs,
+  createRateLimiter,
   createSeedData,
   DEFAULT_PLANS,
   DEFAULT_SETTINGS,
+  isSafeUrl,
   makeMemberId,
   normalizePhone,
+  safeHref,
+  sanitizeText,
+  sha256Hex,
   timeIST,
   todayIST,
 } from './utils/gymLogic';
+import { Lock, Unlock } from 'lucide-react';
 import DashboardView from './components/DashboardView';
 import MembersView from './components/MembersView';
 import FrontDeskView from './components/FrontDeskView';
@@ -31,6 +37,7 @@ import OwnerReportView from './components/OwnerReportView';
 import SettingsView from './components/SettingsView';
 
 const STORAGE_KEY = 'fitness_hub_gym_ui_v1';
+const checkRateLimit = createRateLimiter(15, 30000);
 
 function loadInitialState() {
   try {
@@ -63,6 +70,8 @@ export default function App() {
   const [renewTarget, setRenewTarget] = useState(null);
   const [renewPlanModal, setRenewPlanModal] = useState('Monthly');
   const [renewAmountModal, setRenewAmountModal] = useState('');
+  const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const [pinInput, setPinInput] = useState('');
 
   const todayISO = todayIST();
 
@@ -80,6 +89,10 @@ export default function App() {
   }
 
   function handleAddMember({ name, phone: rawPhone, plan: planName, startDate, fee, consent }) {
+    if (!checkRateLimit()) {
+      notify('Too many requests. Please wait a few seconds.', 'error');
+      return false;
+    }
     const phone = normalizePhone(rawPhone);
     if (!phone) {
       notify('Invalid mobile number! Enter a valid 10-digit Indian mobile number.', 'error');
@@ -90,7 +103,7 @@ export default function App() {
       notify('Selected plan not found in Plans.', 'error');
       return false;
     }
-    const trimmedName = String(name || '').trim();
+    const trimmedName = sanitizeText(name, 80);
     if (!trimmedName) {
       notify('Member name is required.', 'error');
       return false;
@@ -98,7 +111,7 @@ export default function App() {
 
     const start = startDate || todayISO;
     const expiry = addDays(start, Number(planObj.days));
-    const finalFee = String(fee || '').trim() || String(planObj.fee);
+    const finalFee = sanitizeText(fee, 12) || String(planObj.fee);
     const existingIdx = state.members.findIndex((m) => m.phone === phone);
 
     if (existingIdx >= 0) {
@@ -143,6 +156,10 @@ export default function App() {
   }
 
   function handleCheckin(rawPhone) {
+    if (!checkRateLimit()) {
+      notify('Too many requests. Please wait a few seconds.', 'error');
+      return null;
+    }
     const phone = normalizePhone(rawPhone);
     if (!phone) {
       notify('Invalid mobile number! Enter a valid 10-digit number.', 'error');
@@ -173,6 +190,10 @@ export default function App() {
   }
 
   function handleRenew({ phone: rawPhone, plan: planName, amount }) {
+    if (!checkRateLimit()) {
+      notify('Too many requests. Please wait a few seconds.', 'error');
+      return false;
+    }
     const phone = normalizePhone(rawPhone);
     if (!phone) {
       notify('Invalid mobile number!', 'error');
@@ -192,7 +213,7 @@ export default function App() {
     const oldExpiry = existing.expiry_date;
     const from = oldExpiry && oldExpiry > todayISO ? oldExpiry : todayISO;
     const newExpiry = addDays(from, Number(planObj.days));
-    const paidAmount = String(amount || '').trim() || String(planObj.fee);
+    const paidAmount = sanitizeText(amount, 12) || String(planObj.fee);
 
     const updatedMember = {
       ...existing,
@@ -225,6 +246,10 @@ export default function App() {
   }
 
   function handleOptOut(rawPhone) {
+    if (!checkRateLimit()) {
+      notify('Too many requests. Please wait a few seconds.', 'error');
+      return false;
+    }
     const phone = normalizePhone(rawPhone);
     if (!phone) {
       notify('Invalid mobile number!', 'error');
@@ -247,6 +272,10 @@ export default function App() {
   }
 
   function handleRunDailyEngine() {
+    if (!checkRateLimit()) {
+      notify('Too many requests. Please wait a few seconds.', 'error');
+      return;
+    }
     const jobs = computeDailyJobs(state.members, state.attendance, state.settings, todayISO);
     if (jobs.length === 0) {
       notify('No new messages due right now — everyone eligible is already queued.');
@@ -335,12 +364,24 @@ export default function App() {
             </span>
             <span style={{ color: 'var(--text-muted)' }}>IST 19:00</span>
           </div>
-          <a href={state.settings.sheet_url} target="_blank" rel="noreferrer" className="btn btn-sm">
+          <a href={safeHref(state.settings.sheet_url)} target="_blank" rel="noopener noreferrer" className="btn btn-sm">
             Google Sheet <ExternalLink size={12} />
           </a>
-          <a href={state.settings.n8n_url} target="_blank" rel="noreferrer" className="btn btn-sm">
+          <a href={safeHref(state.settings.n8n_url)} target="_blank" rel="noopener noreferrer" className="btn btn-sm">
             n8n Workflows <ExternalLink size={12} />
           </a>
+          {state.adminHash && (
+            <button
+              className="btn btn-sm"
+              onClick={() => {
+                setAdminUnlocked((u) => !u);
+                notify(adminUnlocked ? 'Owner views locked.' : 'Enter PIN on Owner/Settings tab to unlock.');
+              }}
+            >
+              {adminUnlocked ? <Unlock size={12} /> : <Lock size={12} />}
+              {adminUnlocked ? 'Lock Admin' : 'Admin Locked'}
+            </button>
+          )}
         </div>
       </aside>
 
@@ -416,34 +457,101 @@ export default function App() {
             />
           )}
 
-          {tab === 'report' && (
-            <OwnerReportView
-              members={state.members}
-              attendance={state.attendance}
-              payments={state.payments}
-              sendList={state.sendList}
-              settings={state.settings}
-              todayISO={todayISO}
-            />
-          )}
+          {(tab === 'report' || tab === 'settings') && state.adminHash && !adminUnlocked ? (
+            <div className="panel" style={{ maxWidth: 420, margin: '40px auto' }}>
+              <div className="panel-header">
+                <div className="panel-title">
+                  <Lock size={18} color="#fbbf24" />
+                  Owner Access Required
+                </div>
+              </div>
+              <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 14 }}>
+                Enter your Owner PIN to view financial reports and gym settings.
+              </p>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const h = await sha256Hex(pinInput);
+                  if (h === state.adminHash) {
+                    setAdminUnlocked(true);
+                    setPinInput('');
+                    notify('Owner views unlocked!');
+                  } else {
+                    notify('Incorrect Owner PIN.', 'error');
+                  }
+                }}
+              >
+                <div className="field">
+                  <label>Owner PIN</label>
+                  <input
+                    type="password"
+                    className="input"
+                    autoComplete="current-password"
+                    required
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value)}
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
+                  Unlock Admin Views
+                </button>
+              </form>
+            </div>
+          ) : (
+            <>
+              {tab === 'report' && (
+                <OwnerReportView
+                  members={state.members}
+                  attendance={state.attendance}
+                  payments={state.payments}
+                  sendList={state.sendList}
+                  settings={state.settings}
+                  todayISO={todayISO}
+                />
+              )}
 
-          {tab === 'settings' && (
-            <SettingsView
-              settings={state.settings}
-              plans={state.plans}
-              onSaveSettings={(nextSettings) => {
-                setState((s) => ({ ...s, settings: nextSettings }));
-                notify('Settings saved!');
-              }}
-              onResetDemo={() => {
-                setState((s) => ({ ...s, ...createSeedData() }));
-                notify('Sample demo data restored!');
-              }}
-              onClearData={() => {
-                setState((s) => ({ ...s, members: [], attendance: [], payments: [], sendList: [] }));
-                notify('All member & log data cleared.');
-              }}
-            />
+              {tab === 'settings' && (
+                <SettingsView
+                  settings={state.settings}
+                  plans={state.plans}
+                  hasAdminPin={Boolean(state.adminHash)}
+                  onSaveSettings={(nextSettings) => {
+                    const clean = {
+                      ...nextSettings,
+                      gym_name: sanitizeText(nextSettings.gym_name, 80),
+                      owner_email: sanitizeText(nextSettings.owner_email, 120),
+                      upi_id: sanitizeText(nextSettings.upi_id, 80),
+                      payment_link: nextSettings.payment_link && !isSafeUrl(nextSettings.payment_link) ? '' : String(nextSettings.payment_link || '').trim(),
+                      optout_form_url: isSafeUrl(nextSettings.optout_form_url) ? nextSettings.optout_form_url.trim() : state.settings.optout_form_url,
+                      n8n_url: isSafeUrl(nextSettings.n8n_url) ? nextSettings.n8n_url.trim() : state.settings.n8n_url,
+                      sheet_url: isSafeUrl(nextSettings.sheet_url) ? nextSettings.sheet_url.trim() : state.settings.sheet_url,
+                    };
+                    setState((s) => ({ ...s, settings: clean }));
+                    notify('Settings saved & sanitized!');
+                  }}
+                  onSetAdminPin={async (newPin) => {
+                    if (!newPin) {
+                      setState((s) => ({ ...s, adminHash: null }));
+                      setAdminUnlocked(false);
+                      notify('Owner PIN lock removed.');
+                      return;
+                    }
+                    const hash = await sha256Hex(newPin);
+                    setState((s) => ({ ...s, adminHash: hash }));
+                    setAdminUnlocked(true);
+                    notify('Owner PIN set (SHA-256 hashed)!');
+                  }}
+                  onResetDemo={() => {
+                    setState((s) => ({ ...s, ...createSeedData() }));
+                    notify('Sample demo data restored!');
+                  }}
+                  onClearData={() => {
+                    setState((s) => ({ ...s, members: [], attendance: [], payments: [], sendList: [] }));
+                    notify('All member & log data cleared.');
+                  }}
+                />
+              )}
+            </>
           )}
         </div>
       </main>

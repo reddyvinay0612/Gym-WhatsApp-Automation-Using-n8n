@@ -1,8 +1,18 @@
 import { useState } from 'react';
-import { Settings as SettingsIcon, Save, RotateCcw, Trash2, ExternalLink } from 'lucide-react';
+import { Settings as SettingsIcon, Save, RotateCcw, Trash2, ExternalLink, Shield } from 'lucide-react';
+import { safeHref } from '../utils/gymLogic';
 
-export default function SettingsView({ settings, plans, onSaveSettings, onResetDemo, onClearData }) {
+export default function SettingsView({
+  settings,
+  plans,
+  hasAdminPin,
+  onSaveSettings,
+  onSetAdminPin,
+  onResetDemo,
+  onClearData,
+}) {
   const [form, setForm] = useState(settings);
+  const [pin, setPin] = useState('');
 
   function handleSubmit(e) {
     e.preventDefault();
@@ -136,10 +146,10 @@ export default function SettingsView({ settings, plans, onSaveSettings, onResetD
             <div className="panel-title">Workspace &amp; Live Links</div>
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
-            <a href={settings.n8n_url} target="_blank" rel="noreferrer" className="btn btn-sm">
+            <a href={safeHref(settings.n8n_url)} target="_blank" rel="noopener noreferrer" className="btn btn-sm">
               Open n8n Editor <ExternalLink size={13} />
             </a>
-            <a href={settings.sheet_url} target="_blank" rel="noreferrer" className="btn btn-sm">
+            <a href={safeHref(settings.sheet_url)} target="_blank" rel="noopener noreferrer" className="btn btn-sm">
               Open Main Google Sheet <ExternalLink size={13} />
             </a>
           </div>
@@ -151,6 +161,47 @@ export default function SettingsView({ settings, plans, onSaveSettings, onResetD
               <Trash2 size={13} /> Clear All Local Data
             </button>
           </div>
+        </div>
+
+        <div className="panel">
+          <div className="panel-header">
+            <div className="panel-title">
+              <Shield size={18} color="#fbbf24" />
+              Owner Admin Lock (SHA-256)
+            </div>
+            <span className={`badge ${hasAdminPin ? 'green' : 'muted'}`}>
+              {hasAdminPin ? 'PIN Active' : 'Unlocked'}
+            </span>
+          </div>
+          <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginBottom: 12 }}>
+            Protect Owner Report &amp; Settings tabs from front-desk staff. Stored locally as a SHA-256 hash.
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (pin.length < 4) return;
+              onSetAdminPin(pin);
+              setPin('');
+            }}
+            style={{ display: 'flex', gap: 8 }}
+          >
+            <input
+              type="password"
+              className="input"
+              placeholder="Set 4+ digit PIN"
+              minLength={4}
+              value={pin}
+              onChange={(e) => setPin(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary btn-sm">
+              Set PIN
+            </button>
+            {hasAdminPin && (
+              <button type="button" className="btn btn-rose btn-sm" onClick={() => onSetAdminPin('')}>
+                Remove
+              </button>
+            )}
+          </form>
         </div>
       </div>
     </div>
