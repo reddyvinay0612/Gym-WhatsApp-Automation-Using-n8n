@@ -1,0 +1,201 @@
+╔══════════════════════════════════════════════════════════════════╗
+║          GYM WHATSAPP AUTOMATION — SETUP CHECKLIST              ║
+║          Gym: Fitness Hub                                        ║
+╚══════════════════════════════════════════════════════════════════╝
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PHASE 1: GOOGLE SHEET SETUP
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[ ] 1. Upload "sheet\Gym_Manager_Template.xlsx" to Google Drive
+[ ] 2. Open it with Google Sheets (not Excel)
+[ ] 3. Fill PLANS tab:
+        plan         days  fee
+        Monthly      30    1500
+        Quarterly    90    4000
+        Half-yearly  180   7500
+        Yearly       365   13000
+        (Change fees as per your gym)
+
+[ ] 4. Fill SETTINGS tab:
+        key               value
+        send_mode         lite
+        gym_name          Fitness Hub
+        owner_email       [YOUR GMAIL]
+        payment_link      [Your Razorpay/payment URL]
+        upi_id            [Your UPI ID - if no payment link]
+        optout_form_url   [Fill this AFTER Step 3.7 below]
+
+[ ] 5. Copy the Sheet URL from browser address bar
+        Looks like: https://docs.google.com/spreadsheets/d/XXXXX/edit
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PHASE 2: RUN THE URL REPLACEMENT SCRIPT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[ ] 6. Open "STEP1_ReplaceSheetURL.ps1" in Notepad
+[ ] 7. Replace PASTE_YOUR_GOOGLE_SHEET_URL_HERE with your Sheet URL
+[ ] 8. Replace PASTE_YOUR_GMAIL_HERE with your Gmail address
+[ ] 9. Save the file
+[ ] 10. Right-click -> "Run with PowerShell"
+[ ] 11. Should say "SUCCESS! 21 placeholders replaced."
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PHASE 3: n8n CREDENTIALS (if not already done)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Go to n8n -> Settings -> Credentials -> New
+
+[ ] 12. Create: "Google Sheets account"
+         Type: Google Sheets OAuth2 API
+         -> Sign in with Google -> Authorize
+
+[ ] 13. Create: "Gmail account"
+         Type: Gmail OAuth2 API
+         -> Sign in with Gmail -> Authorize
+
+[ ] 14. Create: "Gym form login"
+         Type: HTTP Basic Auth
+         Username: [choose a username, e.g. gymstaff]
+         Password: [choose a password]
+         (Staff will use this to open the forms)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PHASE 4: IMPORT WORKFLOWS INTO n8n (ORDER MATTERS!)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Go to n8n -> Workflows -> (top right) Import from file
+
+IMPORTANT: Import 06_error.json FIRST!
+
+[ ] 15. Import: workflows\06_error.json         ← FIRST!
+         -> Open workflow -> Settings -> Timezone: Asia/Kolkata
+         -> Save -> ACTIVATE (toggle ON) ✅
+
+[ ] 16. Import: workflows\01_new_member.json
+         -> Settings -> Timezone: Asia/Kolkata -> Save
+
+[ ] 17. Import: workflows\02_checkin.json
+         -> Settings -> Timezone: Asia/Kolkata -> Save
+
+[ ] 18. Import: workflows\03_renewal_paid.json
+         -> Settings -> Timezone: Asia/Kolkata -> Save
+
+[ ] 19. Import: workflows\04_daily_messages.json
+         -> Settings -> Timezone: Asia/Kolkata -> Save
+
+[ ] 20. Import: workflows\05_owner_summary.json
+         -> Settings -> Timezone: Asia/Kolkata -> Save
+
+[ ] 21. Import: workflows\07_opt_out.json
+         -> Settings -> Timezone: Asia/Kolkata -> Save
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PHASE 5: GET OPT-OUT FORM URL
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[ ] 22. Open workflow 07_opt_out in n8n
+[ ] 23. Click on the form trigger node (first node)
+[ ] 24. Click "Copy production URL"
+        URL looks like: https://your-n8n.app.n8n.cloud/form/gym-opt-out
+
+[ ] 25. Go to Google Sheet -> Settings tab
+        -> optout_form_url -> paste the URL
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PHASE 6: TESTING (DO THIS BEFORE GIVING TO GYM!)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[ ] 26. TEST NEW MEMBER:
+         - Open workflow 01_new_member -> click form trigger -> "Test URL"
+         - Fill: Name="Test Member", Phone=your 10-digit number,
+           Plan=Monthly, check WhatsApp checkbox
+         - Submit -> should say "Member save ho gaya"
+         - Check Sheet -> Members tab -> new row ✅
+
+[ ] 27. TEST CHECK-IN:
+         - Open workflow 02_checkin -> "Test URL"
+         - Enter same phone number
+         - Should say "Welcome Test Member" ✅
+
+[ ] 28. TEST RENEWAL:
+         - Open workflow 03_renewal_paid -> "Test URL"
+         - Enter phone, plan=Monthly, amount=1500
+         - Expiry date should extend, Payments tab updated ✅
+
+[ ] 29. TEST DAILY MESSAGES (manual run):
+         - Open workflow 04_daily_messages
+         - Click "Test workflow" (top right)
+         - If expiry is within 3 days: SendList tab gets a new row ✅
+         - Check your email for WA links
+
+[ ] 30. TEST OWNER SUMMARY EMAIL:
+         - Open workflow 05_owner_summary -> "Test workflow"
+         - Check your Gmail inbox for the daily summary email ✅
+
+[ ] 31. TEST OPT-OUT:
+         - Open workflow 07_opt_out -> "Test URL"
+         - Enter your phone
+         - Members tab: consent_reminders should become "No" ✅
+         - Run the same form again to re-consent (check WhatsApp checkbox)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PHASE 7: GO LIVE!
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[ ] 32. ACTIVATE all 7 workflows (toggle ON in n8n)
+[ ] 33. Share PRODUCTION form URLs with gym staff:
+         - New Member form URL (from workflow 01)
+         - Check-in form URL (from workflow 02)
+         - Renewal Paid form URL (from workflow 03)
+        (Staff uses Gym form login username+password to access)
+
+[ ] 34. Daily at 7 PM:
+         - Workflow 04 runs automatically
+         - Owner gets email with WhatsApp links
+         - Owner taps each link -> WhatsApp opens -> hits Send
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TROUBLESHOOTING QUICK REFERENCE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ERROR: "Workflow timezone" error
+  FIX:  Set all workflows to Asia/Kolkata in Settings
+
+ERROR: "Yeh plan Plans tab mein nahi hai"
+  FIX:  Plan name in form != Plans tab name exactly
+
+ERROR: "Yeh number Members tab mein nahi hai"
+  FIX:  Phone not registered yet. Add member first (Workflow 01)
+
+ERROR: Sheet URL not working
+  FIX:  Use full URL from browser (with /edit at end)
+
+ERROR: Credential error
+  FIX:  Re-authorize Google/Gmail credentials in n8n
+
+NO EMAIL RECEIVED:
+  FIX:  Check if workflows 04 & 05 are ACTIVE
+        Check spam folder
+        Verify Gmail credential authorized
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WORKFLOW SUMMARY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+01_new_member      Form -> Add member to Sheet
+02_checkin         Form -> Log attendance
+03_renewal_paid    Form -> Extend expiry + log payment
+04_daily_messages  7PM daily -> Select who to WhatsApp
+05_owner_summary   After 04 -> Email owner with WA links
+06_error           Crash handler -> Email owner on errors
+07_opt_out         Form -> Member unsubscribes from WA
+
+MESSAGE TYPES (sent by Workflow 04):
+  renewal    -> Membership expiring in 0-3 days
+  checkin_1  -> New member's Day 1
+  checkin_7  -> New member's Day 7
+  checkin_21 -> New member's Day 21
+  absent     -> Member absent 7+ days (active members only)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

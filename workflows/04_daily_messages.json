@@ -1,0 +1,699 @@
+﻿{
+  "id": "gymKit04DailyMessages",
+  "name": "Gym 4: Daily messages",
+  "nodes": [
+    {
+      "id": "07458e89-857a-4528-81ab-b64e3a24c15f",
+      "name": "Every day 19:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 19,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9b6c3629-0b5f-41f6-8b91-84b6a80c4f14",
+      "name": "Read Settings",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "https://docs.google.com/spreadsheets/d/1HR2_h2BV82T8quXT3alGvu1SGSudLCcHMsEaPgQZkJ4/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Settings"
+        },
+        "options": {}
+      },
+      "alwaysOutputData": true,
+      "executeOnce": false,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "5f187f0f-6433-4b27-8385-fa86cc16ad4a",
+      "name": "Read Members",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "https://docs.google.com/spreadsheets/d/1HR2_h2BV82T8quXT3alGvu1SGSudLCcHMsEaPgQZkJ4/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Members"
+        },
+        "options": {}
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "0e6da3d8-36db-45a5-8d82-9f4aa5302874",
+      "name": "Read Attendance",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "https://docs.google.com/spreadsheets/d/1HR2_h2BV82T8quXT3alGvu1SGSudLCcHMsEaPgQZkJ4/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Attendance"
+        },
+        "options": {}
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "f34ae4eb-9116-439f-8f49-44428d439998",
+      "name": "Pick messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Gym renewal kit: business logic shared by every n8n Code node.\n// Plain function declarations only: build.mjs pastes this file into each Code node\n// and strips the export block at the bottom. Dates are \"YYYY-MM-DD\" text, times \"HH:MM\".\n\nconst TZ = \"Asia/Kolkata\";\nconst MONTHS = [\"Jan\", \"Feb\", \"Mar\", \"Apr\", \"May\", \"Jun\", \"Jul\", \"Aug\", \"Sep\", \"Oct\", \"Nov\", \"Dec\"];\nconst RENEWAL_DAYS_BEFORE = 3;\nconst ABSENT_DAYS = 7;\nconst CHECKIN_DAYS = [1, 7, 21];\nconst CHECKIN_CATCHUP_DAYS = 2;\nconst MESSAGE_KINDS = [\"renewal\", \"absent\", \"checkin_1\", \"checkin_7\", \"checkin_21\"];\nconst MEMBER_COLUMNS = [\"member_id\", \"name\", \"phone\", \"plan\", \"fee\", \"start_date\", \"expiry_date\", \"joined_date\",\n  \"consent_reminders\", \"opted_out_date\", \"renewal_sent_for\", \"last_nudge_date\", \"checkins_sent\"];\n\n// ---------- helpers copied from the Salon kit ----------\nfunction normalizePhone(raw) {\n  let d = String(raw == null ? \"\" : raw).replace(/\\D/g, \"\");\n  if (d.startsWith(\"00\")) d = d.slice(2);                                  // 0091 98765 43210\n  if (d.length === 13 && d.startsWith(\"910\")) d = \"91\" + d.slice(3);       // +91 0 98765 43210\n  if (d.length === 11 && d.startsWith(\"0\")) d = d.slice(1);\n  if (d.length === 12 && d.startsWith(\"91\")) d = d.slice(2);\n  if (d.length !== 10 || !/^[6-9]/.test(d)) return null;\n  return \"91\" + d;\n}\n\nfunction istParts(now) {\n  const parts = new Intl.DateTimeFormat(\"en-CA\", {\n    timeZone: TZ, year: \"numeric\", month: \"2-digit\", day: \"2-digit\",\n    hour: \"2-digit\", minute: \"2-digit\", second: \"2-digit\", hourCycle: \"h23\",\n  }).formatToParts(now);\n  const get = (t) => parts.find((p) => p.type === t).value;\n  return { y: get(\"year\"), m: get(\"month\"), d: get(\"day\"), hh: get(\"hour\"), mm: get(\"minute\"), ss: get(\"second\") };\n}\n\nfunction todayIST(now) {\n  const p = istParts(now);\n  return `${p.y}-${p.m}-${p.d}`;\n}\n\nfunction timeIST(now) {\n  const p = istParts(now);\n  return `${p.hh}:${p.mm}`;\n}\n\nfunction addDays(iso, days) {\n  const [y, m, d] = iso.split(\"-\").map(Number);\n  const t = new Date(Date.UTC(y, m - 1, d + days));\n  return t.toISOString().slice(0, 10);\n}\n\nfunction daysBetween(fromISO, toISO) {\n  const ms = (iso) => { const [y, m, d] = iso.split(\"-\").map(Number); return Date.UTC(y, m - 1, d); };\n  return Math.round((ms(toISO) - ms(fromISO)) / 86400000);\n}\n\nfunction dateLabel(iso) {\n  const [, m, d] = iso.split(\"-\").map(Number);\n  return `${d} ${MONTHS[m - 1]}`;\n}\n\nfunction normalizeDate(raw) {\n  const m = String(raw || \"\").trim().match(/^(\\d{4}-\\d{2}-\\d{2})/);\n  return m ? m[1] : null;\n}\n\nfunction checkTimezone(zone) {\n  if (zone !== TZ) {\n    throw new Error(`Workflow timezone ${TZ} set karein (workflow Settings, Timezone). Abhi yeh ${zone} par chal raha hai.`);\n  }\n}\n\nfunction buildWaLink(phone, text) {\n  return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;\n}\n\nfunction escapeHtml(s) {\n  return String(s).replace(/[&<>\"]/g, (ch) => ({ \"&\": \"&amp;\", \"<\": \"&lt;\", \">\": \"&gt;\", '\"': \"&quot;\" }[ch]));\n}\n\nconst SETTING_DEFAULTS = { send_mode: \"lite\", gym_name: \"\", owner_email: \"\", payment_link: \"\", upi_id: \"\", optout_form_url: \"\" };\n\nfunction settingsFromRows(rows) {\n  const s = { ...SETTING_DEFAULTS };\n  for (const r of rows || []) if (r && r.key) s[String(r.key).trim()] = String(r.value == null ? \"\" : r.value).trim();\n  s.send_mode = s.send_mode.toLowerCase() === \"api\" ? \"api\" : \"lite\";\n  return s;\n}\n\n// ---------- small internals ----------\nconst norm = (v) => String(v == null ? \"\" : v).trim().toLowerCase();\nconst dayOf = (v) => normalizeDate(v) || \"\";\nconst phoneKey = (phone) => normalizePhone(phone) || String(phone == null ? \"\" : phone).trim();\nconst hasId = (r) => String(r && r.member_id != null ? r.member_id : \"\").trim() !== \"\";\nconst sentDays = (r) => String(r.checkins_sent || \"\").split(\",\").map((x) => Number(String(x).trim())).filter((n) => n > 0);\n\nfunction canMessage(member) {\n  return Boolean(member) && norm(member.consent_reminders) === \"yes\" && !dayOf(member.opted_out_date);\n}\n\n// n8n \"update\" writes to the first row with a matching member_id, so only that row counts\nfunction uniqueMembers(members) {\n  const seen = new Set();\n  const out = [];\n  for (const r of members || []) {\n    if (!hasId(r)) continue;\n    const id = String(r.member_id).trim();\n    if (seen.has(id)) continue;\n    seen.add(id);\n    out.push(r);\n  }\n  return out;\n}\n\nfunction findByPhone(members, phone) {\n  return uniqueMembers(members).find((r) => phoneKey(r.phone) === phone) || null;\n}\n\nfunction planFor(name, plans) {\n  const p = (plans || []).find((x) => norm(x.plan) === norm(name));\n  if (!p) return null;\n  const days = Number(p.days);\n  return Number.isFinite(days) && days > 0 ? { plan: String(p.plan).trim(), days, fee: String(p.fee == null ? \"\" : p.fee).trim() } : null;\n}\n\nfunction makeMemberId(now, phone) {\n  const p = istParts(now);\n  const rand = Math.random().toString(36).slice(2, 4).padEnd(2, \"0\");\n  return `M-${p.y}${p.m}${p.d}${p.hh}${p.mm}${p.ss}${rand}-${String(phone).slice(-4)}`;\n}\n\nfunction memberRow(o) {\n  return Object.fromEntries(MEMBER_COLUMNS.map((c) => [c, o[c] == null ? \"\" : String(o[c])]));\n}\n\n// ---------- forms ----------\nconst FORM = {\n  name: \"Member ka naam\",\n  phone: \"Mobile number\",\n  plan: \"Plan\",\n  startDate: \"Start date (khaali = aaj)\",\n  fee: \"Fee (khaali = plan ki fee)\",\n  amount: \"Kitna mila (khaali = plan ki fee)\",\n  consent: \"WhatsApp messages\",\n  consentYes: \"Renewal reminder aur gym updates WhatsApp par\",\n};\nconst PHONE_ERROR = \"Mobile number sahi nahi hai. 10 digit ka mobile number likhein (jaise 98765 43210).\";\n\nfunction consentFromFields(fields) {\n  return [].concat(fields[FORM.consent] || []).includes(FORM.consentYes);\n}\n\nfunction memberFromForm(fields, members, plans, now) {\n  const phone = normalizePhone(fields[FORM.phone]);\n  if (!phone) return { ok: false, error: PHONE_ERROR };\n  const plan = planFor(fields[FORM.plan], plans);\n  if (!plan) return { ok: false, error: \"Yeh plan Plans tab mein nahi hai. Plans tab check karein.\" };\n  const today = todayIST(now);\n  const rawStart = String(fields[FORM.startDate] || \"\").trim();\n  const start = rawStart ? normalizeDate(rawStart) : today;\n  if (!start || start < addDays(today, -366)) {\n    return { ok: false, error: \"Start date sahi nahi hai. Is format mein likhein: YYYY-MM-DD (jaise 2026-12-05). Pichhle 1 saal tak ki date chalegi.\" };\n  }\n  const name = String(fields[FORM.name] || \"\").trim();\n  if (!name) return { ok: false, error: \"Member ka naam likhein.\" };\n  const fee = String(fields[FORM.fee] || \"\").trim() || plan.fee;\n  const consent = consentFromFields(fields);\n  const existing = findByPhone(members, phone);\n  // a start date in the past = a member who was already in the gym: no welcome check-ins\n  const base = existing || { member_id: makeMemberId(now, phone), joined_date: start, checkins_sent: start < today ? CHECKIN_DAYS.join(\",\") : \"\" };\n  // re-adding an existing member (new name, re-consent) without a start date keeps their paid dates\n  const keepDates = existing && !rawStart && dayOf(existing.start_date) && dayOf(existing.expiry_date);\n  const row = memberRow({\n    ...base, name, phone, plan: keepDates ? existing.plan : plan.plan, fee: keepDates && !String(fields[FORM.fee] || \"\").trim() ? existing.fee : fee,\n    start_date: keepDates ? dayOf(existing.start_date) : start,\n    expiry_date: keepDates ? dayOf(existing.expiry_date) : addDays(start, plan.days),\n    consent_reminders: consent ? \"Yes\" : (existing ? existing.consent_reminders : \"No\"),\n    opted_out_date: consent ? \"\" : (existing ? existing.opted_out_date : \"\"),\n  });\n  return { ok: true, isNew: !existing, row };\n}\n\nfunction renewFromForm(fields, members, plans, now) {\n  const phone = normalizePhone(fields[FORM.phone]);\n  if (!phone) return { ok: false, error: PHONE_ERROR };\n  const existing = findByPhone(members, phone);\n  if (!existing) return { ok: false, error: \"Yeh number Members tab mein nahi hai. Pehle New member form bharein.\" };\n  const plan = planFor(fields[FORM.plan] || existing.plan, plans);\n  if (!plan) return { ok: false, error: \"Yeh plan Plans tab mein nahi hai. Plans tab check karein.\" };\n  const today = todayIST(now);\n  const oldExpiry = dayOf(existing.expiry_date);\n  const from = oldExpiry && oldExpiry > today ? oldExpiry : today;\n  const newExpiry = addDays(from, plan.days);\n  const amount = String(fields[FORM.amount] || \"\").trim() || plan.fee;\n  const row = memberRow({ ...existing, phone, plan: plan.plan, fee: amount, start_date: from, expiry_date: newExpiry });\n  const payment = { date: today, member_id: row.member_id, name: row.name, phone, plan: plan.plan, amount,\n    old_expiry: oldExpiry, new_expiry: newExpiry };\n  return { ok: true, row, payment };\n}\n\nfunction checkinFromForm(fields, members, now) {\n  const phone = normalizePhone(fields[FORM.phone]);\n  if (!phone) return { ok: false, error: PHONE_ERROR };\n  const member = findByPhone(members, phone);\n  if (!member) return { ok: false, error: \"Yeh number Members tab mein nahi hai. Pehle New member form bharein.\" };\n  const today = todayIST(now);\n  return {\n    ok: true,\n    expired: dayOf(member.expiry_date) < today,\n    expiry_date: dayOf(member.expiry_date),\n    row: { date: today, time: timeIST(now), member_id: member.member_id, name: member.name, phone },\n  };\n}\n\nfunction optOutFromForm(fields, members, todayISO) {\n  const phone = normalizePhone(fields[FORM.phone]);\n  if (!phone) return { ok: false, error: PHONE_ERROR };\n  const member = findByPhone(members, phone);\n  if (!member) return { ok: true, found: false };\n  return { ok: true, found: true, row: memberRow({ ...member, consent_reminders: \"No\", opted_out_date: todayISO }) };\n}\n\n// ---------- daily selections ----------\nfunction selectRenewals(members, todayISO, daysBefore = RENEWAL_DAYS_BEFORE) {\n  return uniqueMembers(members).filter((r) => {\n    const exp = dayOf(r.expiry_date);\n    if (!exp || !canMessage(r)) return false;\n    const left = daysBetween(todayISO, exp);\n    return left >= 0 && left <= daysBefore && dayOf(r.renewal_sent_for) !== exp;\n  });\n}\n\nfunction lastSeen(member, attendance) {\n  const phone = phoneKey(member.phone);\n  const id = String(member.member_id).trim();\n  let last = \"\";\n  for (const a of attendance || []) {\n    const d = dayOf(a.date);\n    if (!d) continue;\n    if (String(a.member_id || \"\").trim() === id || phoneKey(a.phone) === phone) if (d > last) last = d;\n  }\n  return last;\n}\n\nfunction selectAbsent(members, attendance, todayISO, days = ABSENT_DAYS) {\n  const cutoff = addDays(todayISO, -days);\n  return uniqueMembers(members).filter((r) => {\n    if (!canMessage(r) || dayOf(r.expiry_date) < todayISO) return false;\n    const seen = lastSeen(r, attendance) || dayOf(r.joined_date);\n    if (!seen || seen > cutoff) return false;\n    const nudged = dayOf(r.last_nudge_date);\n    return !nudged || nudged < seen; // one nudge per absence: not again until they come back\n  });\n}\n\nfunction selectCheckins(members, todayISO) {\n  const out = [];\n  for (const r of uniqueMembers(members)) {\n    const joined = dayOf(r.joined_date);\n    if (!joined || !canMessage(r)) continue;\n    const done = sentDays(r);\n    const since = daysBetween(joined, todayISO);\n    const day = CHECKIN_DAYS.find((n) => !done.includes(n) && since >= n && since <= n + CHECKIN_CATCHUP_DAYS);\n    if (day) out.push({ member: r, day });\n  }\n  return out;\n}\n\n// ---------- messages ----------\nfunction payLine(ctx) {\n  return ctx.payment_link ? `Renewal yahan karein: ${ctx.payment_link}` : `Renewal ke liye UPI: ${ctx.upi_id}`;\n}\n\nfunction renderMessage(kind, ctx) {\n  const stop = `Messages band karne ke liye: ${ctx.optout_url}`;\n  const body = {\n    renewal: `Namaste ${ctx.name} ji, ${ctx.gym_name} mein aapki membership ${dateLabel(ctx.expiry_date)} ko khatam ho rahi hai. ${payLine(ctx)}\\nDhanyavaad.`,\n    absent: `Namaste ${ctx.name} ji, ${ctx.gym_name} mein aapko kuch din se nahi dekha. Sab theek hai? Aapka routine wapas shuru karne mein trainer madad karenge.`,\n    checkin_1: `Namaste ${ctx.name} ji, ${ctx.gym_name} mein aapka pehla din kaisa raha? Koi sawaal ho to reception par poochhein.`,\n    checkin_7: `Namaste ${ctx.name} ji, ${ctx.gym_name} mein aapka pehla hafta poora hua. Routine kaisa chal raha hai? Trainer se plan check karwa lein.`,\n    checkin_21: `Namaste ${ctx.name} ji, ${ctx.gym_name} mein aapke 3 hafte poore hue. Bahut badhiya! Apna progress trainer ke saath dekh lein.`,\n  }[kind];\n  if (!body) throw new Error(`unknown message kind: ${kind}`);\n  return `${body}\\n${stop}`;\n}\n\n// Meta template texts for API mode. Body placeholders follow templateParams order.\nconst TEMPLATE_TEXT = {\n  renewal: { name: \"gym_renewal\", category: \"UTILITY\", language: \"en\",\n    body: \"Namaste {{1}} ji, {{2}} mein aapki membership {{3}} ko khatam ho rahi hai. {{4}}\\nDhanyavaad.\" },\n  absent: { name: \"gym_absent\", category: \"UTILITY\", language: \"en\",\n    body: \"Namaste {{1}} ji, {{2}} mein aapko kuch din se nahi dekha. Sab theek hai? Aapka routine wapas shuru karne mein trainer madad karenge.\" },\n  checkin_1: { name: \"gym_checkin_1\", category: \"UTILITY\", language: \"en\",\n    body: \"Namaste {{1}} ji, {{2}} mein aapka pehla din kaisa raha? Koi sawaal ho to reception par poochhein.\" },\n  checkin_7: { name: \"gym_checkin_7\", category: \"UTILITY\", language: \"en\",\n    body: \"Namaste {{1}} ji, {{2}} mein aapka pehla hafta poora hua. Routine kaisa chal raha hai? Trainer se plan check karwa lein.\" },\n  checkin_21: { name: \"gym_checkin_21\", category: \"UTILITY\", language: \"en\",\n    body: \"Namaste {{1}} ji, {{2}} mein aapke 3 hafte poore hue. Bahut badhiya! Apna progress trainer ke saath dekh lein.\" },\n};\nfor (const t of Object.values(TEMPLATE_TEXT)) t.footer = \"Messages band karne ke liye gym reception par batayein\";\n\nfunction fillTemplate(body, params) {\n  return body.replace(/\\{\\{(\\d+)\\}\\}/g, (_, n) => String(params[Number(n) - 1]));\n}\n\nfunction templateParams(kind, ctx) {\n  if (kind === \"renewal\") return [ctx.name, ctx.gym_name, dateLabel(ctx.expiry_date), payLine(ctx)];\n  if (MESSAGE_KINDS.includes(kind)) return [ctx.name, ctx.gym_name];\n  throw new Error(`unknown message kind: ${kind}`);\n}\n\nfunction missingSettings(settings, kinds) {\n  const missing = [\"gym_name\", \"optout_form_url\"].filter((k) => !String(settings[k] || \"\").trim());\n  if (kinds.includes(\"renewal\") && !String(settings.payment_link || \"\").trim() && !String(settings.upi_id || \"\").trim()) {\n    missing.push(\"payment_link (ya upi_id)\");\n  }\n  return missing;\n}\n\n// One message per member per day: renewal first, then a check-in, then the absence nudge.\nfunction dailyJobs(members, attendance, settings, todayISO) {\n  const picked = new Map();\n  for (const r of selectRenewals(members, todayISO)) picked.set(r.member_id, { member: r, kind: \"renewal\" });\n  for (const c of selectCheckins(members, todayISO)) {\n    if (!picked.has(c.member.member_id)) picked.set(c.member.member_id, { member: c.member, kind: `checkin_${c.day}`, day: c.day });\n  }\n  for (const r of selectAbsent(members, attendance, todayISO)) {\n    if (!picked.has(r.member_id)) picked.set(r.member_id, { member: r, kind: \"absent\" });\n  }\n  const list = [...picked.values()];\n  const missing = missingSettings(settings, list.map((p) => p.kind));\n  if (missing.length) throw new Error(`Settings tab mein yeh khaali hain: ${missing.join(\", \")}. Inhe bharke dobara chalayein.`);\n  if (!list.length) return [];\n  return list.map(({ member: r, kind, day }) => {\n    const phone = phoneKey(r.phone);\n    const ctx = { gym_name: settings.gym_name, name: r.name, expiry_date: dayOf(r.expiry_date), plan: r.plan, fee: r.fee,\n      payment_link: settings.payment_link, upi_id: settings.upi_id, optout_url: settings.optout_form_url };\n    const message = renderMessage(kind, ctx);\n    const wa_link = buildWaLink(phone, message);\n    const mark = {\n      member_id: r.member_id,\n      renewal_sent_for: kind === \"renewal\" ? dayOf(r.expiry_date) : String(r.renewal_sent_for || \"\"),\n      last_nudge_date: kind === \"absent\" ? todayISO : String(r.last_nudge_date || \"\"),\n      checkins_sent: day ? [...sentDays(r), day].sort((a, b) => a - b).join(\",\") : String(r.checkins_sent || \"\"),\n    };\n    const t = TEMPLATE_TEXT[kind];\n    return {\n      member_id: r.member_id, phone, name: r.name, kind, template: `${t.name}|${t.language}`,\n      params: templateParams(kind, ctx), message, wa_link, mark,\n      sendlist_row: { date: todayISO, member_id: r.member_id, name: r.name, phone, type: kind, message, wa_link },\n    };\n  });\n}\n\n// ---------- emails ----------\nfunction buildSummary({ members, attendance, sendList, settings, todayISO }) {\n  const rows = uniqueMembers(members);\n  const weekEnd = addDays(todayISO, 7);\n  const monthAgo = addDays(todayISO, -30);\n  const line = (r, extra) => `${r.name || r.phone} (${r.phone})${extra ? `: ${extra}` : \"\"}`;\n  const absent = selectAbsent(rows.map((r) => ({ ...r, consent_reminders: \"Yes\", opted_out_date: \"\", last_nudge_date: \"\" })),\n    attendance, todayISO);\n  const sections = [\n    [\"Is hafte renewal\", rows.filter((r) => dayOf(r.expiry_date) >= todayISO && dayOf(r.expiry_date) <= weekEnd)\n      .sort((a, b) => dayOf(a.expiry_date).localeCompare(dayOf(b.expiry_date)))\n      .map((r) => line(r, `${dateLabel(dayOf(r.expiry_date))}, ${r.plan || \"\"} ${r.fee ? \"Rs \" + r.fee : \"\"}`.trim()))],\n    [\"Expired, renewal baaki\", rows.filter((r) => dayOf(r.expiry_date) && dayOf(r.expiry_date) < todayISO && dayOf(r.expiry_date) >= monthAgo)\n      .map((r) => line(r, `${dateLabel(dayOf(r.expiry_date))} ko khatam`))],\n    [\"7+ din se nahi aaye\", absent.map((r) => line(r, (lastSeen(r, attendance) && `last ${dateLabel(lastSeen(r, attendance))}`) || \"abhi tak nahi aaye\"))],\n  ];\n  const visits = (attendance || []).filter((a) => dayOf(a.date) === todayISO).length;\n  // lite mode marks members sent at 19:00 even if the owner never taps, so links from the last 2 days are shown again\n  const sends = (sendList || []).filter((s) => dayOf(s.date) >= addDays(todayISO, -2) && dayOf(s.date) <= todayISO)\n    .sort((a, b) => dayOf(b.date).localeCompare(dayOf(a.date)));\n  const textParts = sections.map(([h, items]) =>\n    `${h} (${items.length})\\n${items.length ? items.map((i) => `  ${i}`).join(\"\\n\") : \"  Koi nahi\"}`);\n  const htmlParts = sections.map(([h, items]) =>\n    `<h3>${escapeHtml(h)} (${items.length})</h3>` +\n    (items.length ? `<ul>${items.map((i) => `<li>${escapeHtml(i)}</li>`).join(\"\")}</ul>` : \"<p>Koi nahi</p>\"));\n  textParts.push(`Aaj ki attendance: ${visits}`);\n  htmlParts.push(`<p>Aaj ki attendance: ${visits}</p>`);\n  if (sends.length) {\n    textParts.push(`Aaj bhejne wale WhatsApp (${sends.length})\\n` + sends.map((s) => `  ${s.name} (${s.type}${dayOf(s.date) === todayISO ? \"\" : \", \" + dateLabel(dayOf(s.date))}): ${s.wa_link}`).join(\"\\n\"));\n    htmlParts.push(`<h3>Aaj bhejne wale WhatsApp (${sends.length})</h3><p>Har link par tap karein, phir Send dabayein. Date wale links pichhle 2 din ke hain: sirf woh bhejein jo reh gaye.</p><ul>` +\n      sends.map((s) => `<li><a href=\"${escapeHtml(s.wa_link)}\">${escapeHtml(s.name)}: ${escapeHtml(s.type)}${dayOf(s.date) === todayISO ? \"\" : ` (${dateLabel(dayOf(s.date))})`}</a></li>`).join(\"\") + \"</ul>\");\n  }\n  return {\n    subject: `${settings.gym_name || \"Gym\"} report ${dateLabel(todayISO)}`,\n    text: textParts.join(\"\\n\\n\"),\n    html: htmlParts.join(\"\\n\"),\n  };\n}\n\nfunction failureReport(failed, settings) {\n  const reasons = (failed || []).map((f) => {\n    const e = f && f.error;\n    return String((e && e.message) || e || (f && f.message) || \"Unknown error\");\n  });\n  return {\n    to: settings.owner_email,\n    subject: `WhatsApp: ${reasons.length} message nahi gaye`,\n    html: `<p>${reasons.length} WhatsApp message nahi gaye. Inhe kal dobara try kiya jayega.</p><ul>` +\n      reasons.map((r) => `<li>${escapeHtml(r)}</li>`).join(\"\") +\n      \"</ul><p>Check karein: WhatsApp credential, sender number aur template approval.</p>\",\n  };\n}\n\nfunction errorEmail(e, settings, fallbackEmail) {\n  const wf = (e && e.workflow && e.workflow.name) || \"Gym workflow\";\n  const msg = (e && e.execution && e.execution.error && e.execution.error.message) || \"Unknown error\";\n  const url = (e && e.execution && e.execution.url) || \"\";\n  return {\n    to: settings.owner_email || fallbackEmail,\n    subject: `Gym kit error: ${wf}`,\n    html: `<p><b>${escapeHtml(wf)}</b> fail ho gaya.</p><p>${escapeHtml(msg)}</p>` +\n      (url ? `<p><a href=\"${escapeHtml(url)}\">Execution dekhein</a></p>` : \"\"),\n  };\n}\nconst all = (n) => $(n).all().map((i) => i.json).filter((r) => r && Object.keys(r).length);\ncheckTimezone($now.zoneName);\nconst settings = settingsFromRows(all('Read Settings'));\nconst jobs = dailyJobs(all('Read Members'), all('Read Attendance'), settings, todayIST(new Date()));\nreturn jobs.map((j) => ({ json: { ...j, send_mode: settings.send_mode } }));"
+      }
+    },
+    {
+      "id": "d4fbad8b-09f3-4f3c-87e7-a39365022cb7",
+      "name": "API mode?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d4fbad8b-09f3-4f3c-87e7-a39365022cb7",
+              "leftValue": "={{ $json.send_mode }}",
+              "rightValue": "api",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9a468d80-ce08-4805-8ce6-0e366b237fbc",
+      "name": "Renewal?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9a468d80-ce08-4805-8ce6-0e366b237fbc",
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "renewal",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "53a27afb-7f48-48be-89ed-540fd993a302",
+      "name": "Send renewal",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1680,
+        0
+      ],
+      "parameters": {
+        "operation": "sendTemplate",
+        "phoneNumberId": "",
+        "recipientPhoneNumber": "={{ $json.phone }}",
+        "template": "={{ $json.template }}",
+        "components": {
+          "component": [
+            {
+              "type": "body",
+              "bodyParameters": {
+                "parameter": [
+                  {
+                    "type": "text",
+                    "text": "={{ $json.params[0] }}"
+                  },
+                  {
+                    "type": "text",
+                    "text": "={{ $json.params[1] }}"
+                  },
+                  {
+                    "type": "text",
+                    "text": "={{ $json.params[2] }}"
+                  },
+                  {
+                    "type": "text",
+                    "text": "={{ $json.params[3] }}"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "whatsAppApi": {
+          "name": "WhatsApp account"
+        }
+      }
+    },
+    {
+      "id": "d8707aec-7484-406b-8293-3eb2f853279b",
+      "name": "Send message",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        1680,
+        180
+      ],
+      "parameters": {
+        "operation": "sendTemplate",
+        "phoneNumberId": "",
+        "recipientPhoneNumber": "={{ $json.phone }}",
+        "template": "={{ $json.template }}",
+        "components": {
+          "component": [
+            {
+              "type": "body",
+              "bodyParameters": {
+                "parameter": [
+                  {
+                    "type": "text",
+                    "text": "={{ $json.params[0] }}"
+                  },
+                  {
+                    "type": "text",
+                    "text": "={{ $json.params[1] }}"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "whatsAppApi": {
+          "name": "WhatsApp account"
+        }
+      }
+    },
+    {
+      "id": "43f1932d-c290-4e86-853d-dd579ef331ad",
+      "name": "Add to send list",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1440,
+        180
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "https://docs.google.com/spreadsheets/d/1HR2_h2BV82T8quXT3alGvu1SGSudLCcHMsEaPgQZkJ4/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "SendList"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "date": "={{ $json.sendlist_row.date }}",
+            "member_id": "={{ $json.sendlist_row.member_id }}",
+            "name": "={{ $json.sendlist_row.name }}",
+            "phone": "={{ $json.sendlist_row.phone }}",
+            "type": "={{ $json.sendlist_row.type }}",
+            "message": "={{ $json.sendlist_row.message }}",
+            "wa_link": "={{ $json.sendlist_row.wa_link }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "member_id",
+              "displayName": "member_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "type",
+              "displayName": "type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "wa_link",
+              "displayName": "wa_link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "useAppend": true
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "0617fad2-68f8-4049-8b3b-3b83f863323c",
+      "name": "Mark sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1920,
+        0
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "https://docs.google.com/spreadsheets/d/1HR2_h2BV82T8quXT3alGvu1SGSudLCcHMsEaPgQZkJ4/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Members"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "member_id": "={{ $('Pick messages').item.json.mark.member_id }}",
+            "renewal_sent_for": "={{ $('Pick messages').item.json.mark.renewal_sent_for }}",
+            "last_nudge_date": "={{ $('Pick messages').item.json.mark.last_nudge_date }}",
+            "checkins_sent": "={{ $('Pick messages').item.json.mark.checkins_sent }}"
+          },
+          "matchingColumns": [
+            "member_id"
+          ],
+          "schema": [
+            {
+              "id": "member_id",
+              "displayName": "member_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "renewal_sent_for",
+              "displayName": "renewal_sent_for",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "last_nudge_date",
+              "displayName": "last_nudge_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "checkins_sent",
+              "displayName": "checkins_sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "name": "Google Sheets account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "72b457e7-2c90-4533-8b76-c0942e63be8d",
+      "name": "Collect failures",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        180
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Gym renewal kit: business logic shared by every n8n Code node.\n// Plain function declarations only: build.mjs pastes this file into each Code node\n// and strips the export block at the bottom. Dates are \"YYYY-MM-DD\" text, times \"HH:MM\".\n\nconst TZ = \"Asia/Kolkata\";\nconst MONTHS = [\"Jan\", \"Feb\", \"Mar\", \"Apr\", \"May\", \"Jun\", \"Jul\", \"Aug\", \"Sep\", \"Oct\", \"Nov\", \"Dec\"];\nconst RENEWAL_DAYS_BEFORE = 3;\nconst ABSENT_DAYS = 7;\nconst CHECKIN_DAYS = [1, 7, 21];\nconst CHECKIN_CATCHUP_DAYS = 2;\nconst MESSAGE_KINDS = [\"renewal\", \"absent\", \"checkin_1\", \"checkin_7\", \"checkin_21\"];\nconst MEMBER_COLUMNS = [\"member_id\", \"name\", \"phone\", \"plan\", \"fee\", \"start_date\", \"expiry_date\", \"joined_date\",\n  \"consent_reminders\", \"opted_out_date\", \"renewal_sent_for\", \"last_nudge_date\", \"checkins_sent\"];\n\n// ---------- helpers copied from the Salon kit ----------\nfunction normalizePhone(raw) {\n  let d = String(raw == null ? \"\" : raw).replace(/\\D/g, \"\");\n  if (d.startsWith(\"00\")) d = d.slice(2);                                  // 0091 98765 43210\n  if (d.length === 13 && d.startsWith(\"910\")) d = \"91\" + d.slice(3);       // +91 0 98765 43210\n  if (d.length === 11 && d.startsWith(\"0\")) d = d.slice(1);\n  if (d.length === 12 && d.startsWith(\"91\")) d = d.slice(2);\n  if (d.length !== 10 || !/^[6-9]/.test(d)) return null;\n  return \"91\" + d;\n}\n\nfunction istParts(now) {\n  const parts = new Intl.DateTimeFormat(\"en-CA\", {\n    timeZone: TZ, year: \"numeric\", month: \"2-digit\", day: \"2-digit\",\n    hour: \"2-digit\", minute: \"2-digit\", second: \"2-digit\", hourCycle: \"h23\",\n  }).formatToParts(now);\n  const get = (t) => parts.find((p) => p.type === t).value;\n  return { y: get(\"year\"), m: get(\"month\"), d: get(\"day\"), hh: get(\"hour\"), mm: get(\"minute\"), ss: get(\"second\") };\n}\n\nfunction todayIST(now) {\n  const p = istParts(now);\n  return `${p.y}-${p.m}-${p.d}`;\n}\n\nfunction timeIST(now) {\n  const p = istParts(now);\n  return `${p.hh}:${p.mm}`;\n}\n\nfunction addDays(iso, days) {\n  const [y, m, d] = iso.split(\"-\").map(Number);\n  const t = new Date(Date.UTC(y, m - 1, d + days));\n  return t.toISOString().slice(0, 10);\n}\n\nfunction daysBetween(fromISO, toISO) {\n  const ms = (iso) => { const [y, m, d] = iso.split(\"-\").map(Number); return Date.UTC(y, m - 1, d); };\n  return Math.round((ms(toISO) - ms(fromISO)) / 86400000);\n}\n\nfunction dateLabel(iso) {\n  const [, m, d] = iso.split(\"-\").map(Number);\n  return `${d} ${MONTHS[m - 1]}`;\n}\n\nfunction normalizeDate(raw) {\n  const m = String(raw || \"\").trim().match(/^(\\d{4}-\\d{2}-\\d{2})/);\n  return m ? m[1] : null;\n}\n\nfunction checkTimezone(zone) {\n  if (zone !== TZ) {\n    throw new Error(`Workflow timezone ${TZ} set karein (workflow Settings, Timezone). Abhi yeh ${zone} par chal raha hai.`);\n  }\n}\n\nfunction buildWaLink(phone, text) {\n  return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;\n}\n\nfunction escapeHtml(s) {\n  return String(s).replace(/[&<>\"]/g, (ch) => ({ \"&\": \"&amp;\", \"<\": \"&lt;\", \">\": \"&gt;\", '\"': \"&quot;\" }[ch]));\n}\n\nconst SETTING_DEFAULTS = { send_mode: \"lite\", gym_name: \"\", owner_email: \"\", payment_link: \"\", upi_id: \"\", optout_form_url: \"\" };\n\nfunction settingsFromRows(rows) {\n  const s = { ...SETTING_DEFAULTS };\n  for (const r of rows || []) if (r && r.key) s[String(r.key).trim()] = String(r.value == null ? \"\" : r.value).trim();\n  s.send_mode = s.send_mode.toLowerCase() === \"api\" ? \"api\" : \"lite\";\n  return s;\n}\n\n// ---------- small internals ----------\nconst norm = (v) => String(v == null ? \"\" : v).trim().toLowerCase();\nconst dayOf = (v) => normalizeDate(v) || \"\";\nconst phoneKey = (phone) => normalizePhone(phone) || String(phone == null ? \"\" : phone).trim();\nconst hasId = (r) => String(r && r.member_id != null ? r.member_id : \"\").trim() !== \"\";\nconst sentDays = (r) => String(r.checkins_sent || \"\").split(\",\").map((x) => Number(String(x).trim())).filter((n) => n > 0);\n\nfunction canMessage(member) {\n  return Boolean(member) && norm(member.consent_reminders) === \"yes\" && !dayOf(member.opted_out_date);\n}\n\n// n8n \"update\" writes to the first row with a matching member_id, so only that row counts\nfunction uniqueMembers(members) {\n  const seen = new Set();\n  const out = [];\n  for (const r of members || []) {\n    if (!hasId(r)) continue;\n    const id = String(r.member_id).trim();\n    if (seen.has(id)) continue;\n    seen.add(id);\n    out.push(r);\n  }\n  return out;\n}\n\nfunction findByPhone(members, phone) {\n  return uniqueMembers(members).find((r) => phoneKey(r.phone) === phone) || null;\n}\n\nfunction planFor(name, plans) {\n  const p = (plans || []).find((x) => norm(x.plan) === norm(name));\n  if (!p) return null;\n  const days = Number(p.days);\n  return Number.isFinite(days) && days > 0 ? { plan: String(p.plan).trim(), days, fee: String(p.fee == null ? \"\" : p.fee).trim() } : null;\n}\n\nfunction makeMemberId(now, phone) {\n  const p = istParts(now);\n  const rand = Math.random().toString(36).slice(2, 4).padEnd(2, \"0\");\n  return `M-${p.y}${p.m}${p.d}${p.hh}${p.mm}${p.ss}${rand}-${String(phone).slice(-4)}`;\n}\n\nfunction memberRow(o) {\n  return Object.fromEntries(MEMBER_COLUMNS.map((c) => [c, o[c] == null ? \"\" : String(o[c])]));\n}\n\n// ---------- forms ----------\nconst FORM = {\n  name: \"Member ka naam\",\n  phone: \"Mobile number\",\n  plan: \"Plan\",\n  startDate: \"Start date (khaali = aaj)\",\n  fee: \"Fee (khaali = plan ki fee)\",\n  amount: \"Kitna mila (khaali = plan ki fee)\",\n  consent: \"WhatsApp messages\",\n  consentYes: \"Renewal reminder aur gym updates WhatsApp par\",\n};\nconst PHONE_ERROR = \"Mobile number sahi nahi hai. 10 digit ka mobile number likhein (jaise 98765 43210).\";\n\nfunction consentFromFields(fields) {\n  return [].concat(fields[FORM.consent] || []).includes(FORM.consentYes);\n}\n\nfunction memberFromForm(fields, members, plans, now) {\n  const phone = normalizePhone(fields[FORM.phone]);\n  if (!phone) return { ok: false, error: PHONE_ERROR };\n  const plan = planFor(fields[FORM.plan], plans);\n  if (!plan) return { ok: false, error: \"Yeh plan Plans tab mein nahi hai. Plans tab check karein.\" };\n  const today = todayIST(now);\n  const rawStart = String(fields[FORM.startDate] || \"\").trim();\n  const start = rawStart ? normalizeDate(rawStart) : today;\n  if (!start || start < addDays(today, -366)) {\n    return { ok: false, error: \"Start date sahi nahi hai. Is format mein likhein: YYYY-MM-DD (jaise 2026-12-05). Pichhle 1 saal tak ki date chalegi.\" };\n  }\n  const name = String(fields[FORM.name] || \"\").trim();\n  if (!name) return { ok: false, error: \"Member ka naam likhein.\" };\n  const fee = String(fields[FORM.fee] || \"\").trim() || plan.fee;\n  const consent = consentFromFields(fields);\n  const existing = findByPhone(members, phone);\n  // a start date in the past = a member who was already in the gym: no welcome check-ins\n  const base = existing || { member_id: makeMemberId(now, phone), joined_date: start, checkins_sent: start < today ? CHECKIN_DAYS.join(\",\") : \"\" };\n  // re-adding an existing member (new name, re-consent) without a start date keeps their paid dates\n  const keepDates = existing && !rawStart && dayOf(existing.start_date) && dayOf(existing.expiry_date);\n  const row = memberRow({\n    ...base, name, phone, plan: keepDates ? existing.plan : plan.plan, fee: keepDates && !String(fields[FORM.fee] || \"\").trim() ? existing.fee : fee,\n    start_date: keepDates ? dayOf(existing.start_date) : start,\n    expiry_date: keepDates ? dayOf(existing.expiry_date) : addDays(start, plan.days),\n    consent_reminders: consent ? \"Yes\" : (existing ? existing.consent_reminders : \"No\"),\n    opted_out_date: consent ? \"\" : (existing ? existing.opted_out_date : \"\"),\n  });\n  return { ok: true, isNew: !existing, row };\n}\n\nfunction renewFromForm(fields, members, plans, now) {\n  const phone = normalizePhone(fields[FORM.phone]);\n  if (!phone) return { ok: false, error: PHONE_ERROR };\n  const existing = findByPhone(members, phone);\n  if (!existing) return { ok: false, error: \"Yeh number Members tab mein nahi hai. Pehle New member form bharein.\" };\n  const plan = planFor(fields[FORM.plan] || existing.plan, plans);\n  if (!plan) return { ok: false, error: \"Yeh plan Plans tab mein nahi hai. Plans tab check karein.\" };\n  const today = todayIST(now);\n  const oldExpiry = dayOf(existing.expiry_date);\n  const from = oldExpiry && oldExpiry > today ? oldExpiry : today;\n  const newExpiry = addDays(from, plan.days);\n  const amount = String(fields[FORM.amount] || \"\").trim() || plan.fee;\n  const row = memberRow({ ...existing, phone, plan: plan.plan, fee: amount, start_date: from, expiry_date: newExpiry });\n  const payment = { date: today, member_id: row.member_id, name: row.name, phone, plan: plan.plan, amount,\n    old_expiry: oldExpiry, new_expiry: newExpiry };\n  return { ok: true, row, payment };\n}\n\nfunction checkinFromForm(fields, members, now) {\n  const phone = normalizePhone(fields[FORM.phone]);\n  if (!phone) return { ok: false, error: PHONE_ERROR };\n  const member = findByPhone(members, phone);\n  if (!member) return { ok: false, error: \"Yeh number Members tab mein nahi hai. Pehle New member form bharein.\" };\n  const today = todayIST(now);\n  return {\n    ok: true,\n    expired: dayOf(member.expiry_date) < today,\n    expiry_date: dayOf(member.expiry_date),\n    row: { date: today, time: timeIST(now), member_id: member.member_id, name: member.name, phone },\n  };\n}\n\nfunction optOutFromForm(fields, members, todayISO) {\n  const phone = normalizePhone(fields[FORM.phone]);\n  if (!phone) return { ok: false, error: PHONE_ERROR };\n  const member = findByPhone(members, phone);\n  if (!member) return { ok: true, found: false };\n  return { ok: true, found: true, row: memberRow({ ...member, consent_reminders: \"No\", opted_out_date: todayISO }) };\n}\n\n// ---------- daily selections ----------\nfunction selectRenewals(members, todayISO, daysBefore = RENEWAL_DAYS_BEFORE) {\n  return uniqueMembers(members).filter((r) => {\n    const exp = dayOf(r.expiry_date);\n    if (!exp || !canMessage(r)) return false;\n    const left = daysBetween(todayISO, exp);\n    return left >= 0 && left <= daysBefore && dayOf(r.renewal_sent_for) !== exp;\n  });\n}\n\nfunction lastSeen(member, attendance) {\n  const phone = phoneKey(member.phone);\n  const id = String(member.member_id).trim();\n  let last = \"\";\n  for (const a of attendance || []) {\n    const d = dayOf(a.date);\n    if (!d) continue;\n    if (String(a.member_id || \"\").trim() === id || phoneKey(a.phone) === phone) if (d > last) last = d;\n  }\n  return last;\n}\n\nfunction selectAbsent(members, attendance, todayISO, days = ABSENT_DAYS) {\n  const cutoff = addDays(todayISO, -days);\n  return uniqueMembers(members).filter((r) => {\n    if (!canMessage(r) || dayOf(r.expiry_date) < todayISO) return false;\n    const seen = lastSeen(r, attendance) || dayOf(r.joined_date);\n    if (!seen || seen > cutoff) return false;\n    const nudged = dayOf(r.last_nudge_date);\n    return !nudged || nudged < seen; // one nudge per absence: not again until they come back\n  });\n}\n\nfunction selectCheckins(members, todayISO) {\n  const out = [];\n  for (const r of uniqueMembers(members)) {\n    const joined = dayOf(r.joined_date);\n    if (!joined || !canMessage(r)) continue;\n    const done = sentDays(r);\n    const since = daysBetween(joined, todayISO);\n    const day = CHECKIN_DAYS.find((n) => !done.includes(n) && since >= n && since <= n + CHECKIN_CATCHUP_DAYS);\n    if (day) out.push({ member: r, day });\n  }\n  return out;\n}\n\n// ---------- messages ----------\nfunction payLine(ctx) {\n  return ctx.payment_link ? `Renewal yahan karein: ${ctx.payment_link}` : `Renewal ke liye UPI: ${ctx.upi_id}`;\n}\n\nfunction renderMessage(kind, ctx) {\n  const stop = `Messages band karne ke liye: ${ctx.optout_url}`;\n  const body = {\n    renewal: `Namaste ${ctx.name} ji, ${ctx.gym_name} mein aapki membership ${dateLabel(ctx.expiry_date)} ko khatam ho rahi hai. ${payLine(ctx)}\\nDhanyavaad.`,\n    absent: `Namaste ${ctx.name} ji, ${ctx.gym_name} mein aapko kuch din se nahi dekha. Sab theek hai? Aapka routine wapas shuru karne mein trainer madad karenge.`,\n    checkin_1: `Namaste ${ctx.name} ji, ${ctx.gym_name} mein aapka pehla din kaisa raha? Koi sawaal ho to reception par poochhein.`,\n    checkin_7: `Namaste ${ctx.name} ji, ${ctx.gym_name} mein aapka pehla hafta poora hua. Routine kaisa chal raha hai? Trainer se plan check karwa lein.`,\n    checkin_21: `Namaste ${ctx.name} ji, ${ctx.gym_name} mein aapke 3 hafte poore hue. Bahut badhiya! Apna progress trainer ke saath dekh lein.`,\n  }[kind];\n  if (!body) throw new Error(`unknown message kind: ${kind}`);\n  return `${body}\\n${stop}`;\n}\n\n// Meta template texts for API mode. Body placeholders follow templateParams order.\nconst TEMPLATE_TEXT = {\n  renewal: { name: \"gym_renewal\", category: \"UTILITY\", language: \"en\",\n    body: \"Namaste {{1}} ji, {{2}} mein aapki membership {{3}} ko khatam ho rahi hai. {{4}}\\nDhanyavaad.\" },\n  absent: { name: \"gym_absent\", category: \"UTILITY\", language: \"en\",\n    body: \"Namaste {{1}} ji, {{2}} mein aapko kuch din se nahi dekha. Sab theek hai? Aapka routine wapas shuru karne mein trainer madad karenge.\" },\n  checkin_1: { name: \"gym_checkin_1\", category: \"UTILITY\", language: \"en\",\n    body: \"Namaste {{1}} ji, {{2}} mein aapka pehla din kaisa raha? Koi sawaal ho to reception par poochhein.\" },\n  checkin_7: { name: \"gym_checkin_7\", category: \"UTILITY\", language: \"en\",\n    body: \"Namaste {{1}} ji, {{2}} mein aapka pehla hafta poora hua. Routine kaisa chal raha hai? Trainer se plan check karwa lein.\" },\n  checkin_21: { name: \"gym_checkin_21\", category: \"UTILITY\", language: \"en\",\n    body: \"Namaste {{1}} ji, {{2}} mein aapke 3 hafte poore hue. Bahut badhiya! Apna progress trainer ke saath dekh lein.\" },\n};\nfor (const t of Object.values(TEMPLATE_TEXT)) t.footer = \"Messages band karne ke liye gym reception par batayein\";\n\nfunction fillTemplate(body, params) {\n  return body.replace(/\\{\\{(\\d+)\\}\\}/g, (_, n) => String(params[Number(n) - 1]));\n}\n\nfunction templateParams(kind, ctx) {\n  if (kind === \"renewal\") return [ctx.name, ctx.gym_name, dateLabel(ctx.expiry_date), payLine(ctx)];\n  if (MESSAGE_KINDS.includes(kind)) return [ctx.name, ctx.gym_name];\n  throw new Error(`unknown message kind: ${kind}`);\n}\n\nfunction missingSettings(settings, kinds) {\n  const missing = [\"gym_name\", \"optout_form_url\"].filter((k) => !String(settings[k] || \"\").trim());\n  if (kinds.includes(\"renewal\") && !String(settings.payment_link || \"\").trim() && !String(settings.upi_id || \"\").trim()) {\n    missing.push(\"payment_link (ya upi_id)\");\n  }\n  return missing;\n}\n\n// One message per member per day: renewal first, then a check-in, then the absence nudge.\nfunction dailyJobs(members, attendance, settings, todayISO) {\n  const picked = new Map();\n  for (const r of selectRenewals(members, todayISO)) picked.set(r.member_id, { member: r, kind: \"renewal\" });\n  for (const c of selectCheckins(members, todayISO)) {\n    if (!picked.has(c.member.member_id)) picked.set(c.member.member_id, { member: c.member, kind: `checkin_${c.day}`, day: c.day });\n  }\n  for (const r of selectAbsent(members, attendance, todayISO)) {\n    if (!picked.has(r.member_id)) picked.set(r.member_id, { member: r, kind: \"absent\" });\n  }\n  const list = [...picked.values()];\n  const missing = missingSettings(settings, list.map((p) => p.kind));\n  if (missing.length) throw new Error(`Settings tab mein yeh khaali hain: ${missing.join(\", \")}. Inhe bharke dobara chalayein.`);\n  if (!list.length) return [];\n  return list.map(({ member: r, kind, day }) => {\n    const phone = phoneKey(r.phone);\n    const ctx = { gym_name: settings.gym_name, name: r.name, expiry_date: dayOf(r.expiry_date), plan: r.plan, fee: r.fee,\n      payment_link: settings.payment_link, upi_id: settings.upi_id, optout_url: settings.optout_form_url };\n    const message = renderMessage(kind, ctx);\n    const wa_link = buildWaLink(phone, message);\n    const mark = {\n      member_id: r.member_id,\n      renewal_sent_for: kind === \"renewal\" ? dayOf(r.expiry_date) : String(r.renewal_sent_for || \"\"),\n      last_nudge_date: kind === \"absent\" ? todayISO : String(r.last_nudge_date || \"\"),\n      checkins_sent: day ? [...sentDays(r), day].sort((a, b) => a - b).join(\",\") : String(r.checkins_sent || \"\"),\n    };\n    const t = TEMPLATE_TEXT[kind];\n    return {\n      member_id: r.member_id, phone, name: r.name, kind, template: `${t.name}|${t.language}`,\n      params: templateParams(kind, ctx), message, wa_link, mark,\n      sendlist_row: { date: todayISO, member_id: r.member_id, name: r.name, phone, type: kind, message, wa_link },\n    };\n  });\n}\n\n// ---------- emails ----------\nfunction buildSummary({ members, attendance, sendList, settings, todayISO }) {\n  const rows = uniqueMembers(members);\n  const weekEnd = addDays(todayISO, 7);\n  const monthAgo = addDays(todayISO, -30);\n  const line = (r, extra) => `${r.name || r.phone} (${r.phone})${extra ? `: ${extra}` : \"\"}`;\n  const absent = selectAbsent(rows.map((r) => ({ ...r, consent_reminders: \"Yes\", opted_out_date: \"\", last_nudge_date: \"\" })),\n    attendance, todayISO);\n  const sections = [\n    [\"Is hafte renewal\", rows.filter((r) => dayOf(r.expiry_date) >= todayISO && dayOf(r.expiry_date) <= weekEnd)\n      .sort((a, b) => dayOf(a.expiry_date).localeCompare(dayOf(b.expiry_date)))\n      .map((r) => line(r, `${dateLabel(dayOf(r.expiry_date))}, ${r.plan || \"\"} ${r.fee ? \"Rs \" + r.fee : \"\"}`.trim()))],\n    [\"Expired, renewal baaki\", rows.filter((r) => dayOf(r.expiry_date) && dayOf(r.expiry_date) < todayISO && dayOf(r.expiry_date) >= monthAgo)\n      .map((r) => line(r, `${dateLabel(dayOf(r.expiry_date))} ko khatam`))],\n    [\"7+ din se nahi aaye\", absent.map((r) => line(r, (lastSeen(r, attendance) && `last ${dateLabel(lastSeen(r, attendance))}`) || \"abhi tak nahi aaye\"))],\n  ];\n  const visits = (attendance || []).filter((a) => dayOf(a.date) === todayISO).length;\n  // lite mode marks members sent at 19:00 even if the owner never taps, so links from the last 2 days are shown again\n  const sends = (sendList || []).filter((s) => dayOf(s.date) >= addDays(todayISO, -2) && dayOf(s.date) <= todayISO)\n    .sort((a, b) => dayOf(b.date).localeCompare(dayOf(a.date)));\n  const textParts = sections.map(([h, items]) =>\n    `${h} (${items.length})\\n${items.length ? items.map((i) => `  ${i}`).join(\"\\n\") : \"  Koi nahi\"}`);\n  const htmlParts = sections.map(([h, items]) =>\n    `<h3>${escapeHtml(h)} (${items.length})</h3>` +\n    (items.length ? `<ul>${items.map((i) => `<li>${escapeHtml(i)}</li>`).join(\"\")}</ul>` : \"<p>Koi nahi</p>\"));\n  textParts.push(`Aaj ki attendance: ${visits}`);\n  htmlParts.push(`<p>Aaj ki attendance: ${visits}</p>`);\n  if (sends.length) {\n    textParts.push(`Aaj bhejne wale WhatsApp (${sends.length})\\n` + sends.map((s) => `  ${s.name} (${s.type}${dayOf(s.date) === todayISO ? \"\" : \", \" + dateLabel(dayOf(s.date))}): ${s.wa_link}`).join(\"\\n\"));\n    htmlParts.push(`<h3>Aaj bhejne wale WhatsApp (${sends.length})</h3><p>Har link par tap karein, phir Send dabayein. Date wale links pichhle 2 din ke hain: sirf woh bhejein jo reh gaye.</p><ul>` +\n      sends.map((s) => `<li><a href=\"${escapeHtml(s.wa_link)}\">${escapeHtml(s.name)}: ${escapeHtml(s.type)}${dayOf(s.date) === todayISO ? \"\" : ` (${dateLabel(dayOf(s.date))})`}</a></li>`).join(\"\") + \"</ul>\");\n  }\n  return {\n    subject: `${settings.gym_name || \"Gym\"} report ${dateLabel(todayISO)}`,\n    text: textParts.join(\"\\n\\n\"),\n    html: htmlParts.join(\"\\n\"),\n  };\n}\n\nfunction failureReport(failed, settings) {\n  const reasons = (failed || []).map((f) => {\n    const e = f && f.error;\n    return String((e && e.message) || e || (f && f.message) || \"Unknown error\");\n  });\n  return {\n    to: settings.owner_email,\n    subject: `WhatsApp: ${reasons.length} message nahi gaye`,\n    html: `<p>${reasons.length} WhatsApp message nahi gaye. Inhe kal dobara try kiya jayega.</p><ul>` +\n      reasons.map((r) => `<li>${escapeHtml(r)}</li>`).join(\"\") +\n      \"</ul><p>Check karein: WhatsApp credential, sender number aur template approval.</p>\",\n  };\n}\n\nfunction errorEmail(e, settings, fallbackEmail) {\n  const wf = (e && e.workflow && e.workflow.name) || \"Gym workflow\";\n  const msg = (e && e.execution && e.execution.error && e.execution.error.message) || \"Unknown error\";\n  const url = (e && e.execution && e.execution.url) || \"\";\n  return {\n    to: settings.owner_email || fallbackEmail,\n    subject: `Gym kit error: ${wf}`,\n    html: `<p><b>${escapeHtml(wf)}</b> fail ho gaya.</p><p>${escapeHtml(msg)}</p>` +\n      (url ? `<p><a href=\"${escapeHtml(url)}\">Execution dekhein</a></p>` : \"\"),\n  };\n}\nconst all = (n) => $(n).all().map((i) => i.json).filter((r) => r && Object.keys(r).length);\nreturn [{ json: failureReport($input.all().map((i) => i.json), settingsFromRows(all('Read Settings'))) }];"
+      }
+    },
+    {
+      "id": "fd4e04ed-d326-4468-80fe-fbd615bdbfa6",
+      "name": "Email failures",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2160,
+        0
+      ],
+      "parameters": {
+        "sendTo": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every day 19:00": {
+      "main": [
+        [
+          {
+            "node": "Read Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Settings": {
+      "main": [
+        [
+          {
+            "node": "Read Members",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Members": {
+      "main": [
+        [
+          {
+            "node": "Read Attendance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Attendance": {
+      "main": [
+        [
+          {
+            "node": "Pick messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick messages": {
+      "main": [
+        [
+          {
+            "node": "API mode?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API mode?": {
+      "main": [
+        [
+          {
+            "node": "Renewal?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Add to send list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Renewal?": {
+      "main": [
+        [
+          {
+            "node": "Send renewal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send renewal": {
+      "main": [
+        [
+          {
+            "node": "Mark sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Collect failures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send message": {
+      "main": [
+        [
+          {
+            "node": "Mark sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Collect failures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add to send list": {
+      "main": [
+        [
+          {
+            "node": "Mark sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect failures": {
+      "main": [
+        [
+          {
+            "node": "Email failures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveManualExecutions": true,
+    "errorWorkflow": "gymKit06Error"
+  },
+  "active": false,
+  "pinData": {}
+}

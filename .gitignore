@@ -1,0 +1,16 @@
+# Dependencies & build outputs
+node_modules/
+gym-ui/node_modules/
+gym-ui/dist/
+gym-ui/.vite/
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local

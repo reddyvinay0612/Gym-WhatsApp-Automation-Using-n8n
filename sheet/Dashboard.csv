@@ -1,0 +1,5 @@
+label,value
+Active members,"=SUMPRODUCT((Members!G2:G>=TEXT(TODAY(),""yyyy-mm-dd""))*(Members!G2:G<>""""))"
+Is hafte renewal,"=SUMPRODUCT((Members!G2:G>=TEXT(TODAY(),""yyyy-mm-dd""))*(Members!G2:G<=TEXT(TODAY()+7,""yyyy-mm-dd""))*(Members!G2:G<>""""))"
+"Expired, renewal baaki","=SUMPRODUCT((Members!G2:G<TEXT(TODAY(),""yyyy-mm-dd""))*(Members!G2:G<>""""))"
+Aaj ki attendance,"=SUMPRODUCT(--(Attendance!A2:A=TEXT(TODAY(),""yyyy-mm-dd"")))"
